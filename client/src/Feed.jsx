@@ -13,7 +13,8 @@ function Avatar({ person, size = 40 }) {
 function Post({ post, profile }) {
   const [showComments, setShowComments] = useState(false)
   const [comment, setComment] = useState('')
-  const liked = post.likes.includes(ME_ID)
+  const liked = post.likes.includes(profile.id || ME_ID)
+  const videoSrc = post.localPreview || post.video
 
   const submitComment = (event) => {
     event.preventDefault()
@@ -40,6 +41,22 @@ function Post({ post, profile }) {
 
       {post.text ? <p className="post__text">{post.text}</p> : null}
       {post.image ? <img className="post__image" src={post.image} alt="" loading="lazy" /> : null}
+      {videoSrc ? (
+        <video
+          className="post__video"
+          src={videoSrc}
+          controls
+          playsInline
+          preload="metadata"
+          aria-label={post.videoName ? `Video: ${post.videoName}` : 'Video post'}
+        />
+      ) : null}
+      {post.videoName ? (
+        <p className="muted small">
+          🎥 {post.videoName}
+          {post.pending ? ' — queued, uploads when data returns' : ''}
+        </p>
+      ) : null}
 
       <div className="post__actions">
         <button
@@ -98,13 +115,23 @@ function Post({ post, profile }) {
 export default function Feed({ state }) {
   const [text, setText] = useState('')
   const [image, setImage] = useState('')
+  const [videoLink, setVideoLink] = useState('')
+  const [videoFile, setVideoFile] = useState(null)
+  const [error, setError] = useState('')
 
   const publish = (event) => {
     event.preventDefault()
-    if (!text.trim() && !image.trim()) return
-    addPost({ text, image })
+    setError('')
+    const result = addPost({ text, image, video: videoLink, videoFile })
+    if (result.error) {
+      setError(result.error)
+      return
+    }
     setText('')
     setImage('')
+    setVideoLink('')
+    setVideoFile(null)
+    event.target.reset()
   }
 
   return (
@@ -130,9 +157,56 @@ export default function Feed({ state }) {
           value={image}
           onChange={(event) => setImage(event.target.value)}
         />
+        <label className="sr-only" htmlFor="post-video">
+          Video link
+        </label>
+        <input
+          id="post-video"
+          placeholder="Video link (optional, e.g. https://…/clip.mp4)"
+          value={videoLink}
+          onChange={(event) => setVideoLink(event.target.value)}
+        />
+        <div className="composer__video">
+          <label htmlFor="post-video-file" className="btn btn--ghost btn--small file-pick">
+            🎥 {videoFile ? 'Change video' : 'Add video from phone'}
+          </label>
+          <input
+            id="post-video-file"
+            className="sr-only"
+            type="file"
+            accept="video/*"
+            onChange={(event) => {
+              const file = event.target.files?.[0] || null
+              setVideoFile(file)
+              if (file) setVideoLink('')
+            }}
+          />
+          {videoFile ? (
+            <>
+              <span className="muted small file-name">{videoFile.name}</span>
+              <button
+                type="button"
+                className="btn btn--ghost btn--small"
+                onClick={() => {
+                  setVideoFile(null)
+                  event.currentTarget.form?.reset()
+                }}
+              >
+                Remove video
+              </button>
+            </>
+          ) : null}
+        </div>
+        {error ? (
+          <p className="banner banner--error" role="alert">
+            {error}
+          </p>
+        ) : null}
         <div className="composer__foot">
           <span className="muted small">
-            {state.online ? 'Posts are shared with everyone on STUG' : 'Saved on this phone, uploads when data returns'}
+            {state.online
+              ? 'Posts are shared with everyone on STUG'
+              : 'Saved on this phone, uploads when data returns'}
           </span>
           <button type="submit" className="btn btn--primary">
             Post

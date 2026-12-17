@@ -1,19 +1,19 @@
 import { useState } from 'react'
-import { updateProfile, sync } from './store.js'
+import { updateProfile, sync, signOut } from './store.js'
 import { timeAgo, initials } from './util.js'
 
 const COLORS = ['#22d3a6', '#6c5ce7', '#e84393', '#0984e3', '#f0932b', '#d63031']
 
 export default function Profile({ state, installPrompt }) {
   const [form, setForm] = useState(state.profile)
-  const [saved, setSaved] = useState('')
+  const [notice, setNotice] = useState('')
   const [shareMsg, setShareMsg] = useState('')
 
   const save = (event) => {
     event.preventDefault()
-    updateProfile(form)
-    setSaved('Profile saved on this phone')
-    setTimeout(() => setSaved(''), 2500)
+    const result = updateProfile(form)
+    setNotice(result.error || 'Profile saved on this phone — syncs when data returns')
+    setTimeout(() => setNotice(''), 2500)
   }
 
   const install = async () => {
@@ -74,7 +74,7 @@ export default function Profile({ state, installPrompt }) {
         <input
           id="profile-handle"
           value={form.handle}
-          maxLength={30}
+          maxLength={31}
           onChange={(event) => setForm({ ...form, handle: event.target.value })}
         />
         <label htmlFor="profile-bio">Bio</label>
@@ -101,8 +101,19 @@ export default function Profile({ state, installPrompt }) {
         <button type="submit" className="btn btn--primary">
           Save profile
         </button>
-        {saved ? <p className="muted small">{saved}</p> : null}
+        {notice ? <p className="muted small">{notice}</p> : null}
       </form>
+
+      <div className="card stack">
+        <h2 className="h2">Account</h2>
+        <p className="muted small">
+          Signed in as <strong>@{state.auth?.user?.handle || state.profile.handle}</strong>. STUG remembers this
+          sign-in on this phone, so you can keep reading offline.
+        </p>
+        <button type="button" className="btn btn--ghost" onClick={() => signOut()}>
+          Sign out
+        </button>
+      </div>
 
       <div className="card stack">
         <h2 className="h2">Saved on this phone</h2>

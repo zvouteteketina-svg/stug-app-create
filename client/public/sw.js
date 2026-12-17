@@ -1,7 +1,7 @@
 // STUG service worker: keeps the app shell and every asset the user has seen
 // on the device, so the app opens with no network at all.
 
-const CACHE = 'stug-cache-v1'
+const CACHE = 'stug-cache-v2'
 
 // Filled in at build time (scripts/precache-assets.js) with the hashed JS/CSS
 // bundle so the very first visit caches everything needed to reopen offline.
@@ -81,6 +81,12 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
+
+  if (url.pathname.startsWith('/uploads/')) {
+    // User-uploaded videos stay server-side; never grow the offline cache with them.
+    event.respondWith(fetch(request).catch(() => new Response('', { status: 503, statusText: 'Offline' })))
+    return
+  }
 
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(

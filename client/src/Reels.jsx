@@ -1,4 +1,4 @@
-import { toggleReelLike, ME_ID } from './store.js'
+import { toggleReelLike, getMeId } from './store.js'
 import { timeAgo, initials } from './util.js'
 
 export default function Reels({ state }) {
@@ -9,7 +9,7 @@ export default function Reels({ state }) {
       ) : null}
 
       {state.reels.map((reel) => {
-        const liked = reel.likes.includes(ME_ID)
+        const liked = reel.likes.includes(getMeId())
         return (
           <article className="reel" key={reel.id}>
             <img src={reel.image} alt={reel.caption} loading="lazy" />
