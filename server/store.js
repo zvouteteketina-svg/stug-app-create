@@ -1,13 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const DATA_DIR = process.env.STUG_DATA_DIR || path.join(process.cwd(), 'data')
+export const DATA_DIR = process.env.STUG_DATA_DIR || path.join(process.cwd(), 'data')
+export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads')
 const DATA_FILE = path.join(DATA_DIR, 'stug.json')
 
 let cache = null
 
 function emptyStore() {
-  return { posts: [], reels: [], chats: [], seq: 0, updatedAt: 0 }
+  return { posts: [], reels: [], chats: [], users: [], sessions: [], seq: 0, updatedAt: 0 }
 }
 
 export function loadStore() {
@@ -18,6 +19,8 @@ export function loadStore() {
     if (!Array.isArray(cache.posts)) cache.posts = []
     if (!Array.isArray(cache.reels)) cache.reels = []
     if (!Array.isArray(cache.chats)) cache.chats = []
+    if (!Array.isArray(cache.users)) cache.users = []
+    if (!Array.isArray(cache.sessions)) cache.sessions = []
   } catch {
     cache = emptyStore()
   }

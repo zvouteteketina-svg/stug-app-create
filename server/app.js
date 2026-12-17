@@ -1,8 +1,9 @@
 import express from 'express'
+import crypto from 'node:crypto'
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { loadStore, saveStore, nextId } from './store.js'
+import { loadStore, saveStore, nextId, UPLOADS_DIR } from './store.js'
 import { ensureSeed } from './seed.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -16,14 +17,26 @@ const REPLIES = [
   'Nice one. Saving this for later'
 ]
 
+const COLORS = ['#7c5cff', '#22d3a6', '#e84393', '#00b894', '#0984e3', '#fdcb6e', '#6c5ce7', '#ff7675']
+const VIDEO_TYPES = {
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/ogg': '.ogv',
+  'video/quicktime': '.mov',
+  'video/x-matroska': '.mkv',
+  'video/3gpp': '.3gp'
+}
+
 const clean = (value, max = 200) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+const normalizeHandle = (value) => clean(value, 30).toLowerCase().replace(/^@/, '')
+const validHandle = (handle) => /^[a-z0-9_.]{2,30}$/.test(handle)
 
 const cleanAuthor = (author) => {
   const a = author && typeof author === 'object' ? author : {}
   return {
     id: clean(a.id, 40) || 'guest',
     name: clean(a.name, 40) || 'Guest',
-    handle: clean(a.handle, 30) || 'guest',
+    handle: normalizeHandle(a.handle) || 'guest',
     color: clean(a.color, 24) || '#7c5cff'
   }
 }
@@ -33,6 +46,74 @@ const cleanImage = (value) => {
   if (!image) return ''
   if (image.startsWith('/') || /^https?:\/\//i.test(image) || image.startsWith('data:image/')) return image
   return ''
+}
+
+const cleanVideo = (value) => {
+  const video = clean(value, 1500)
+  if (!video) return ''
+  if (video.startsWith('/uploads/') || /^https?:\/\//i.test(video)) return video
+  return ''
+}
+
+const publicUser = (user) => ({
+  id: user.id,
+  name: user.name,
+  handle: user.handle,
+  bio: user.bio || '',
+  color: user.color || '#7c5cff'
+})
+
+const hashPassword = (password, salt) => crypto.scryptSync(password, salt, 32).toString('hex')
+
+const verifyPassword = (password, user) => {
+  try {
+    const actual = Buffer.from(hashPassword(password, user.salt), 'hex')
+    const expected = Buffer.from(user.passwordHash, 'hex')
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected)
+  } catch {
+    return false
+  }
+}
+
+const tokenOf = (req) => {
+  const header = req.headers.authorization || ''
+  if (header.startsWith('Bearer ')) return header.slice(7).trim()
+  return clean(req.headers['x-stug-token'], 120)
+}
+
+const currentUser = (req, store) => {
+  const token = tokenOf(req)
+  if (!token) return null
+  const session = store.sessions.find((s) => s.token === token)
+  if (!session) return null
+  return store.users.find((u) => u.id === session.userId) || null
+}
+
+const createSession = (store, user) => {
+  const session = { token: crypto.randomBytes(24).toString('hex'), userId: user.id, ts: Date.now() }
+  store.sessions.push(session)
+  // Keep the session list tidy.
+  if (store.sessions.length > 500) store.sessions = store.sessions.slice(-500)
+  return session
+}
+
+const knownPeople = (store) => {
+  const seen = new Set()
+  const people = []
+  const add = (person) => {
+    const handle = normalizeHandle(person?.handle)
+    if (!handle || seen.has(handle)) return
+    seen.add(handle)
+    people.push({
+      id: clean(person.id, 40) || `u_${handle}`,
+      name: clean(person.name, 40) || `@${handle}`,
+      handle,
+      color: clean(person.color, 24) || '#7c5cff'
+    })
+  }
+  store.chats.forEach((chat) => add(chat.contact))
+  store.users.forEach((user) => add(publicUser(user)))
+  return people
 }
 
 export function createApp() {
@@ -52,15 +133,142 @@ export function createApp() {
       posts: store.posts,
       reels: store.reels,
       chats: store.chats,
+      people: knownPeople(store),
       serverTime: Date.now()
     })
   })
 
+  app.get('/api/people', (req, res) => {
+    const store = loadStore()
+    res.json({ people: knownPeople(store) })
+  })
+
+  // --- accounts -------------------------------------------------------------
+
+  app.post('/api/auth/signup', (req, res) => {
+    const name = clean(req.body?.name, 40)
+    const handle = normalizeHandle(req.body?.handle)
+    const password = typeof req.body?.password === 'string' ? req.body.password : ''
+    if (!name) return res.status(400).json({ error: 'Please enter your name' })
+    if (!validHandle(handle)) {
+      return res.status(400).json({ error: 'Username must be 2-30 characters: letters, numbers, dots or underscores' })
+    }
+    if (password.length < 4) return res.status(400).json({ error: 'Password must be at least 4 characters' })
+    if (password.length > 100) return res.status(400).json({ error: 'Password is too long' })
+    const store = loadStore()
+    if (store.users.some((u) => u.handle === handle)) {
+      return res.status(409).json({ error: 'That username is already taken' })
+    }
+    const salt = crypto.randomBytes(16).toString('hex')
+    const user = {
+      id: nextId('user'),
+      name,
+      handle,
+      bio: '',
+      color: COLORS[store.users.length % COLORS.length],
+      salt,
+      passwordHash: hashPassword(password, salt),
+      ts: Date.now()
+    }
+    store.users.push(user)
+    const session = createSession(store, user)
+    saveStore()
+    res.status(201).json({ token: session.token, user: publicUser(user) })
+  })
+
+  app.post('/api/auth/login', (req, res) => {
+    const handle = normalizeHandle(req.body?.handle)
+    const password = typeof req.body?.password === 'string' ? req.body.password : ''
+    const store = loadStore()
+    const user = store.users.find((u) => u.handle === handle)
+    if (!user || !verifyPassword(password, user)) {
+      return res.status(401).json({ error: 'Wrong username or password' })
+    }
+    const session = createSession(store, user)
+    saveStore()
+    res.json({ token: session.token, user: publicUser(user) })
+  })
+
+  app.get('/api/auth/me', (req, res) => {
+    const store = loadStore()
+    const user = currentUser(req, store)
+    if (!user) return res.status(401).json({ error: 'Sign in required' })
+    res.json({ user: publicUser(user) })
+  })
+
+  app.patch('/api/auth/me', (req, res) => {
+    const store = loadStore()
+    const user = currentUser(req, store)
+    if (!user) return res.status(401).json({ error: 'Sign in required' })
+    const patch = req.body && typeof req.body === 'object' ? req.body : {}
+    if (typeof patch.name === 'string') {
+      const name = clean(patch.name, 40)
+      if (!name) return res.status(400).json({ error: 'Name cannot be empty' })
+      user.name = name
+    }
+    if (typeof patch.handle === 'string') {
+      const handle = normalizeHandle(patch.handle)
+      if (!validHandle(handle)) {
+        return res.status(400).json({ error: 'Username must be 2-30 characters: letters, numbers, dots or underscores' })
+      }
+      if (store.users.some((u) => u.handle === handle && u.id !== user.id)) {
+        return res.status(409).json({ error: 'That username is already taken' })
+      }
+      user.handle = handle
+    }
+    if (typeof patch.bio === 'string') user.bio = clean(patch.bio, 160)
+    if (typeof patch.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(patch.color)) user.color = patch.color
+    saveStore()
+    res.json({ user: publicUser(user) })
+  })
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = tokenOf(req)
+    if (token) {
+      const store = loadStore()
+      store.sessions = store.sessions.filter((s) => s.token !== token)
+      saveStore()
+    }
+    res.json({ ok: true })
+  })
+
+  // --- videos ---------------------------------------------------------------
+
+  app.post(
+    '/api/videos',
+    express.raw({ type: 'video/*', limit: '25mb' }),
+    (req, res) => {
+      const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
+      if (!type.startsWith('video/')) {
+        return res.status(400).json({ error: 'Only video files can be uploaded' })
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Video file is empty' })
+      }
+      const ext = VIDEO_TYPES[type] || '.mp4'
+      try {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true })
+        const filename = `video_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${ext}`
+        fs.writeFileSync(path.join(UPLOADS_DIR, filename), req.body)
+        res.status(201).json({ video: `/uploads/${filename}`, size: req.body.length })
+      } catch (err) {
+        console.error('[stug] video save failed:', err.message)
+        res.status(500).json({ error: 'Could not save the video' })
+      }
+    }
+  )
+
+  // --- posts ----------------------------------------------------------------
+
   app.post('/api/posts', (req, res) => {
+    const store = loadStore()
     const text = clean(req.body?.text, 500)
     const image = cleanImage(req.body?.image)
-    if (!text && !image) return res.status(400).json({ error: 'Post needs text or an image' })
-    const store = loadStore()
+    const video = cleanVideo(req.body?.video)
+    if (!text && !image && !video) {
+      return res.status(400).json({ error: 'Post needs text, an image or a video' })
+    }
+    const user = currentUser(req, store)
     // Posts composed offline arrive with the likes/comments made on the device.
     const likes = Array.isArray(req.body?.likes)
       ? req.body.likes.map((u) => clean(u, 40)).filter(Boolean).slice(0, 100)
@@ -78,9 +286,10 @@ export function createApp() {
       : []
     const post = {
       id: nextId('post'),
-      author: cleanAuthor(req.body?.author),
+      author: user ? publicUser(user) : cleanAuthor(req.body?.author),
       text,
       image,
+      video,
       likes,
       comments,
       ts: Date.now()
@@ -91,8 +300,9 @@ export function createApp() {
   })
 
   app.post('/api/posts/:id/like', (req, res) => {
-    const userId = clean(req.body?.userId, 40) || 'guest'
     const store = loadStore()
+    const user = currentUser(req, store)
+    const userId = user ? user.id : clean(req.body?.userId, 40) || 'guest'
     const post = store.posts.find((p) => p.id === req.params.id)
     if (!post) return res.status(404).json({ error: 'Post not found' })
     post.likes = Array.isArray(post.likes) ? post.likes : []
@@ -107,9 +317,15 @@ export function createApp() {
     const text = clean(req.body?.text, 300)
     if (!text) return res.status(400).json({ error: 'Comment text required' })
     const store = loadStore()
+    const user = currentUser(req, store)
     const post = store.posts.find((p) => p.id === req.params.id)
     if (!post) return res.status(404).json({ error: 'Post not found' })
-    const comment = { id: nextId('comment'), author: cleanAuthor(req.body?.author), text, ts: Date.now() }
+    const comment = {
+      id: nextId('comment'),
+      author: user ? publicUser(user) : cleanAuthor(req.body?.author),
+      text,
+      ts: Date.now()
+    }
     post.comments = Array.isArray(post.comments) ? post.comments : []
     post.comments.push(comment)
     saveStore()
@@ -117,8 +333,9 @@ export function createApp() {
   })
 
   app.post('/api/reels/:id/like', (req, res) => {
-    const userId = clean(req.body?.userId, 40) || 'guest'
     const store = loadStore()
+    const user = currentUser(req, store)
+    const userId = user ? user.id : clean(req.body?.userId, 40) || 'guest'
     const reel = store.reels.find((r) => r.id === req.params.id)
     if (!reel) return res.status(404).json({ error: 'Reel not found' })
     reel.likes = Array.isArray(reel.likes) ? reel.likes : []
@@ -127,6 +344,48 @@ export function createApp() {
     else reel.likes.push(userId)
     saveStore()
     res.json({ reel })
+  })
+
+  // --- chats ----------------------------------------------------------------
+
+  app.post('/api/chats', (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {}
+    const name = clean(body.name, 40)
+    let handle = normalizeHandle(body.handle)
+    if (!handle && name) {
+      handle = name.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 30)
+    }
+    if (!handle && !name) return res.status(400).json({ error: 'Enter a name or username to add' })
+    if (handle && !/^[a-z0-9_.]{1,30}$/.test(handle)) {
+      return res.status(400).json({ error: 'Username can only use letters, numbers, dots or underscores' })
+    }
+    const store = loadStore()
+    const existing = store.chats.find((c) => normalizeHandle(c.contact?.handle) === handle)
+    if (existing) return res.status(200).json({ chat: existing, existing: true })
+
+    const registered = store.users.find((u) => u.handle === handle)
+    let contact
+    if (registered) {
+      contact = publicUser(registered)
+    } else {
+      const known = knownPeople(store).find((p) => p.handle === handle)
+      contact = known
+        ? { id: known.id, name: known.name, handle: known.handle, color: known.color }
+        : {
+            id: nextId('contact'),
+            name: name || `@${handle}`,
+            handle: handle || `friend${store.seq}`,
+            color: COLORS[(store.chats.length + 2) % COLORS.length]
+          }
+    }
+    if (name && contact.handle && contact.name !== name && !registered) {
+      // Let the person adding choose their own nickname for a new contact.
+      contact = { ...contact, name }
+    }
+    const chat = { id: nextId('chat'), contact, messages: [] }
+    store.chats.unshift(chat)
+    saveStore()
+    res.status(201).json({ chat })
   })
 
   app.post('/api/chats/:id/messages', (req, res) => {
@@ -153,8 +412,11 @@ export function createApp() {
 
   app.get('/api/sync', (req, res) => {
     const store = loadStore()
-    res.json({ posts: store.posts, reels: store.reels, chats: store.chats, serverTime: Date.now() })
+    res.json({ posts: store.posts, reels: store.reels, chats: store.chats, people: knownPeople(store), serverTime: Date.now() })
   })
+
+  // Uploaded videos live on disk under the data directory.
+  app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '1d', fallthrough: true }))
 
   if (fs.existsSync(DIST_DIR)) {
     app.use(
@@ -181,8 +443,12 @@ export function createApp() {
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    console.error('[stug] request error:', err.message)
-    res.status(500).json({ error: 'Server error' })
+    const status = Number(err.status || err.statusCode) || 500
+    if (status === 413 || err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'File is too large (videos max 25 MB)' })
+    }
+    if (status >= 500) console.error('[stug] request error:', err.message)
+    res.status(status).json({ error: status >= 500 ? 'Server error' : err.message || 'Bad request' })
   })
 
   return app
