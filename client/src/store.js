@@ -5,6 +5,7 @@
 
 import * as db from './db.js'
 import * as api from './api.js'
+import { builtinLocalReply } from './bot.js'
 
 const CACHE_KEY = 'state_v1'
 export const ME_ID = 'me'
@@ -16,7 +17,18 @@ const DEFAULT_PROFILE = {
   name: 'Guest',
   handle: 'guest',
   bio: '',
-  color: '#22d3a6'
+  color: '#22d3a6',
+  phone: '',
+  phoneDiscoverable: true
+}
+
+export const DEFAULT_PREFS = {
+  theme: 'dark',
+  showOnline: true,
+  notifyMessages: true,
+  notifyMentions: false,
+  autoplay: true,
+  reducedData: false
 }
 
 let state = {
@@ -28,6 +40,9 @@ let state = {
   reels: [],
   chats: [],
   outbox: [],
+  prefs: { ...DEFAULT_PREFS },
+  botMessages: [],
+  phonePeople: [],
   online: typeof navigator === 'undefined' ? true : navigator.onLine,
   hydrated: false,
   syncing: false,
@@ -65,6 +80,9 @@ function snapshotForPersist() {
     chats: state.chats,
     profile: state.profile,
     outbox: state.outbox,
+    prefs: state.prefs,
+    botMessages: state.botMessages,
+    phonePeople: state.phonePeople,
     lastSync: state.lastSync
   }
 }
@@ -91,7 +109,9 @@ function profileFromUser(user) {
     name: user.name || 'Guest',
     handle: user.handle || 'guest',
     bio: user.bio || '',
-    color: user.color || '#22d3a6'
+    color: user.color || '#22d3a6',
+    phone: user.phone || '',
+    phoneDiscoverable: user.phoneDiscoverable !== false
   }
 }
 
@@ -119,6 +139,9 @@ export async function hydrate() {
       reels: Array.isArray(cached.reels) ? cached.reels : [],
       chats: Array.isArray(cached.chats) ? cached.chats : [],
       outbox: Array.isArray(cached.outbox) ? cached.outbox : [],
+      prefs: { ...DEFAULT_PREFS, ...(cached.prefs || {}) },
+      botMessages: Array.isArray(cached.botMessages) ? cached.botMessages : [],
+      phonePeople: Array.isArray(cached.phonePeople) ? cached.phonePeople : [],
       profile: cachedAuth ? profileFromUser(cachedAuth.user) : { ...DEFAULT_PROFILE, ...(cached.profile || {}) },
       lastSync: cached.lastSync || 0,
       hydrated: true
@@ -285,7 +308,11 @@ async function flushOutbox() {
         set({ reels: state.reels.map((r) => (r.id === reel.id ? { ...r, likes: reel.likes } : r)) })
       } else if (item.type === 'chat') {
         const localId = item.payload.localId
-        const { chat } = await api.createChat({ name: item.payload.name, handle: item.payload.handle })
+        const { chat } = await api.createChat({
+          name: item.payload.name,
+          handle: item.payload.handle,
+          phone: item.payload.phone
+        })
         const localChat = state.chats.find((c) => c.id === localId)
         const mergedChat = mergeServerChat(chat, localChat)
         const withoutLocal = state.chats.filter((c) => c.id !== localId && c.id !== chat.id)
@@ -349,8 +376,8 @@ async function enterSession(token, user) {
   await sync()
 }
 
-export async function signUp({ name, handle, password }) {
-  const res = await api.signup({ name, handle, password })
+export async function signUp({ name, handle, password, phone }) {
+  const res = await api.signup({ name, handle, password, phone })
   await enterSession(res.token, res.user)
   return res.user
 }
@@ -371,7 +398,18 @@ export async function signOut() {
     }
   }
   api.setAuthToken(null)
-  set({ auth: null, profile: DEFAULT_PROFILE, authNotice: '', syncing: false, error: null }, false)
+  set(
+    {
+      auth: null,
+      profile: DEFAULT_PROFILE,
+      authNotice: '',
+      syncing: false,
+      error: null,
+      botMessages: [],
+      phonePeople: []
+    },
+    false
+  )
   await persistNow()
 }
 
@@ -503,17 +541,198 @@ export function updateProfile(patch) {
   if (!/^[a-z0-9_.]{2,30}$/.test(handle)) {
     return { error: 'Username must be 2-30 characters: letters, numbers, dots or underscores' }
   }
+  const phone =
+    patch.phone === undefined ? state.profile.phone || '' : String(patch.phone || '').trim().slice(0, 40)
+  if (phone) {
+    const digits = phone.replace(/\D/g, '')
+    if (digits.length < 7 || digits.length > 15) {
+      return { error: 'Enter a valid phone number with at least 7 digits' }
+    }
+  }
+  const phoneDiscoverable =
+    patch.phoneDiscoverable === undefined ? state.profile.phoneDiscoverable !== false : Boolean(patch.phoneDiscoverable)
   const nextProfile = {
     ...state.profile,
     name,
     handle,
     bio: (patch.bio || '').trim().slice(0, 160),
-    color: patch.color || state.profile.color
+    color: patch.color || state.profile.color,
+    phone,
+    phoneDiscoverable
   }
   set({
     profile: nextProfile,
     auth: state.auth ? { ...state.auth, user: { ...state.auth.user, ...nextProfile } } : state.auth
   })
-  enqueue('profile', { name, handle, bio: nextProfile.bio, color: nextProfile.color })
+  enqueue('profile', {
+    name,
+    handle,
+    bio: nextProfile.bio,
+    color: nextProfile.color,
+    phone,
+    phoneDiscoverable
+  })
   return { ok: true }
+}
+
+// --- settings ----------------------------------------------------------------
+
+export function updatePrefs(patch) {
+  set({ prefs: { ...DEFAULT_PREFS, ...(state.prefs || {}), ...patch } })
+}
+
+export function clearBotHistory() {
+  set({ botMessages: [] })
+}
+
+// --- phone number people -----------------------------------------------------
+
+const digitsOf = (value) => String(value || '').replace(/\D/g, '')
+
+function phoneMatches(a, b) {
+  const da = digitsOf(a)
+  const db = digitsOf(b)
+  if (!da || !db) return false
+  return da === db || (da.length >= 9 && db.length >= 9 && da.slice(-9) === db.slice(-9))
+}
+
+export async function lookupByPhone(number) {
+  const raw = String(number || '').trim().slice(0, 40)
+  const digits = digitsOf(raw)
+  if (digits.length < 7 || digits.length > 15) {
+    return { error: 'Enter a valid phone number (at least 7 digits)' }
+  }
+  const localMatches = () =>
+    (state.phonePeople || []).filter((person) => person.phone && phoneMatches(person.phone, raw))
+  if (!navigator.onLine) {
+    return { matches: localMatches(), number: raw, offline: true }
+  }
+  try {
+    const data = await api.lookupPhone(raw)
+    const matches = Array.isArray(data?.people) ? data.people : []
+    const existing = state.phonePeople || []
+    const merged = [...existing]
+    matches.forEach((person) => {
+      if (!merged.some((p) => p.handle === person.handle && phoneMatches(p.phone, person.phone))) {
+        merged.push(person)
+      }
+    })
+    set({ phonePeople: merged.slice(-100) })
+    return { matches, number: data?.number || raw }
+  } catch (error) {
+    if (error.offline || !error.status) {
+      return { matches: localMatches(), number: raw, offline: true }
+    }
+    return { error: error.message || 'Could not look up that number' }
+  }
+}
+
+export function addChatByPhone({ phone, person }) {
+  const cleanPhone = String(phone || '').trim().slice(0, 40)
+  const digits = digitsOf(cleanPhone)
+  if (digits.length < 7 || digits.length > 15) {
+    return { error: 'Enter a valid phone number (at least 7 digits)' }
+  }
+  const cleanHandle = (person?.handle || '').trim().toLowerCase().replace(/^@/, '').slice(0, 30)
+  const cleanName = (person?.name || '').trim().slice(0, 40)
+  if (!cleanHandle || !cleanName) {
+    return { error: 'That number is not on STUG yet. Send an invite instead.' }
+  }
+  if (!/^[a-z0-9_.]{1,30}$/.test(cleanHandle)) {
+    return { error: 'That person has an invalid username' }
+  }
+  const existing = state.chats.find(
+    (c) =>
+      (c.contact?.handle || '').toLowerCase() === cleanHandle ||
+      (c.contact?.phone && phoneMatches(c.contact.phone, cleanPhone))
+  )
+  if (existing) return { ok: true, id: existing.id, existing: true }
+
+  const localId = uid('local_chat')
+  const contact = {
+    id: person.id || uid('local_contact'),
+    name: cleanName,
+    handle: cleanHandle,
+    color: person.color || COLORS[state.chats.length % COLORS.length],
+    phone: person.phone || cleanPhone
+  }
+  const chat = { id: localId, contact, messages: [], pending: true }
+  set({ chats: [chat, ...state.chats] })
+  enqueue('chat', { localId, name: contact.name, handle: contact.handle, phone: contact.phone })
+  return { ok: true, id: localId }
+}
+
+export async function sendPhoneInvite(phone) {
+  const raw = String(phone || '').trim().slice(0, 40)
+  const digits = digitsOf(raw)
+  if (digits.length < 7 || digits.length > 15) {
+    return { error: 'Enter a valid phone number (at least 7 digits)' }
+  }
+  if (!navigator.onLine) {
+    return {
+      error: 'Sending an SMS invite needs data. Copy your STUG link and share it on WhatsApp, ShareIt or Xender.',
+      inviteLink: `${window.location.origin}/`
+    }
+  }
+  try {
+    return await api.sendInvite({ phone: raw })
+  } catch (error) {
+    if (error.offline || !error.status) {
+      return {
+        error: 'Could not reach STUG to send the invite. Copy your STUG link and share it manually.',
+        inviteLink: `${window.location.origin}/`
+      }
+    }
+    return { error: error.message || 'Could not send the invite' }
+  }
+}
+
+// --- AI bot ------------------------------------------------------------------
+
+function localBotReply(message) {
+  return {
+    id: uid('bot_ai'),
+    role: 'assistant',
+    text: builtinLocalReply(message, state.profile.name),
+    ts: Date.now(),
+    source: 'builtin',
+    provider: 'STUG built-in',
+    offline: true
+  }
+}
+
+export async function sendBotMessage(text) {
+  const body = String(text || '').trim().slice(0, 800)
+  if (!body) return
+  const userMessage = { id: uid('bot_user'), role: 'user', text: body, ts: Date.now() }
+  const history = (state.botMessages || [])
+    .filter((m) => m && m.text && (m.role === 'user' || m.role === 'assistant'))
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: m.text }))
+
+  let reply
+  if (navigator.onLine) {
+    try {
+      const data = await api.botReply(body, history)
+      reply = {
+        id: uid('bot_ai'),
+        role: 'assistant',
+        text: String(data?.reply || '').trim() || builtinLocalReply(body, state.profile.name),
+        ts: Date.now(),
+        source: data?.source || 'builtin',
+        provider: data?.provider || 'STUG built-in',
+        model: data?.model || '',
+        fallback: Boolean(data?.fallback),
+        fallbackReason: data?.fallbackReason || ''
+      }
+    } catch (error) {
+      reply = localBotReply(body)
+      if (navigator.onLine && !error.offline && error.status) {
+        reply.fallbackReason = error.message || 'Online AI failed, so the built-in STUG bot replied.'
+      }
+    }
+  } else {
+    reply = localBotReply(body)
+  }
+  set({ botMessages: [...(state.botMessages || []), userMessage, reply] })
 }

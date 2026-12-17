@@ -108,5 +108,16 @@ export async function uploadVideo(blob) {
 export const createChat = (payload) =>
   request('/api/chats', { method: 'POST', body: JSON.stringify(payload) })
 
+// --- phone discovery, invites and the AI bot --------------------------------
+
+export const lookupPhone = (number) =>
+  request(`/api/phone/lookup?number=${encodeURIComponent(number)}`)
+
+export const sendInvite = (payload) =>
+  request('/api/invites', { method: 'POST', body: JSON.stringify(payload) })
+
+export const botReply = (message, history) =>
+  request('/api/bot', { method: 'POST', body: JSON.stringify({ message, history }) })
+
 export const sendMessage = (chatId, text) =>
   request(`/api/chats/${encodeURIComponent(chatId)}/messages`, { method: 'POST', body: JSON.stringify({ text }) })
