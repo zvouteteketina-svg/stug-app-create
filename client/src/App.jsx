@@ -2,15 +2,17 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { hydrate, subscribe, getState } from './store.js'
 import Feed from './Feed.jsx'
 import Reels from './Reels.jsx'
+import AiBot from './AiBot.jsx'
 import Chats from './Chats.jsx'
-import Profile from './Profile.jsx'
+import Settings from './Settings.jsx'
 import Auth from './Auth.jsx'
 
 const TABS = [
   { id: 'feed', label: 'Feed' },
   { id: 'reels', label: 'Reels' },
+  { id: 'ai', label: 'AI' },
   { id: 'chats', label: 'Chats' },
-  { id: 'profile', label: 'Profile' }
+  { id: 'settings', label: 'Settings' }
 ]
 
 export default function App() {
@@ -18,10 +20,16 @@ export default function App() {
   const [tab, setTab] = useState('feed')
   const [installPrompt, setInstallPrompt] = useState(null)
   const signedIn = Boolean(state.auth && state.auth.token)
+  const theme = state.prefs?.theme === 'light' ? 'light' : 'dark'
 
   useEffect(() => {
     hydrate()
   }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.documentElement.style.colorScheme = theme
+  }, [theme])
 
   useEffect(() => {
     const handler = (event) => {
@@ -32,6 +40,12 @@ export default function App() {
     return () => window.removeEventListener('beforeinstallprompt', handler)
   }, [])
 
+  const statusText = state.online
+    ? state.prefs?.showOnline === false
+      ? 'Online · hidden'
+      : 'Online'
+    : 'Offline'
+
   return (
     <div className="app">
       <header className="topbar">
@@ -39,9 +53,7 @@ export default function App() {
           <span className="brand__mark">S</span>
           <span className="brand__name">STUG</span>
         </div>
-        <span className={`status ${state.online ? 'status--online' : 'status--offline'}`}>
-          {state.online ? 'Online' : 'Offline'}
-        </span>
+        <span className={`status ${state.online ? 'status--online' : 'status--offline'}`}>{statusText}</span>
       </header>
 
       {!state.online ? (
@@ -69,7 +81,7 @@ export default function App() {
 
       {state.error && signedIn ? <div className="banner banner--error">Sync problem: {state.error}</div> : null}
 
-      <main className="content">
+      <main className={`content ${signedIn && tab === 'reels' ? 'content--reels' : ''}`}>
         {!state.hydrated ? (
           <p className="card empty">Opening STUG…</p>
         ) : !signedIn ? (
@@ -78,10 +90,12 @@ export default function App() {
           <Feed state={state} />
         ) : tab === 'reels' ? (
           <Reels state={state} />
+        ) : tab === 'ai' ? (
+          <AiBot state={state} />
         ) : tab === 'chats' ? (
           <Chats state={state} />
         ) : (
-          <Profile state={state} installPrompt={installPrompt} />
+          <Settings state={state} installPrompt={installPrompt} />
         )}
       </main>
 

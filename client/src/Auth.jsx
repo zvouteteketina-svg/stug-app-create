@@ -6,6 +6,7 @@ export default function Auth({ state }) {
   const [name, setName] = useState('')
   const [handle, setHandle] = useState('')
   const [password, setPassword] = useState('')
+  const [phone, setPhone] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -29,13 +30,13 @@ export default function Auth({ state }) {
     setBusy(true)
     try {
       if (isSignUp) {
-        await signUp({ name, handle, password })
+        await signUp({ name, handle, password, phone })
       } else {
         await signIn({ handle, password })
       }
     } catch (err) {
       if (err.status === 401) setError('Wrong username or password')
-      else if (err.status === 409) setError('That username is already taken')
+      else if (err.status === 409) setError(err.message || 'That username or phone number is already taken')
       else if (!err.status || err.offline) setError('No connection — connect once to sign in or create an account.')
       else setError(err.message || 'Could not sign in')
     } finally {
@@ -103,6 +104,17 @@ export default function Auth({ state }) {
                 placeholder="Your name"
                 onChange={(event) => setName(event.target.value)}
               />
+              <label htmlFor="auth-phone">Phone number (optional)</label>
+              <input
+                id="auth-phone"
+                type="tel"
+                value={phone}
+                maxLength={40}
+                autoComplete="tel"
+                placeholder="+263 77 123 4567"
+                onChange={(event) => setPhone(event.target.value)}
+              />
+              <p className="muted small">Add a phone number so friends can find you on STUG and add you to chats.</p>
             </>
           ) : null}
           <label htmlFor="auth-handle">Username</label>

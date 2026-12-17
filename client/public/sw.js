@@ -1,7 +1,7 @@
 // STUG service worker: keeps the app shell and every asset the user has seen
 // on the device, so the app opens with no network at all.
 
-const CACHE = 'stug-cache-v2'
+const CACHE = 'stug-cache-v3'
 
 // Filled in at build time (scripts/precache-assets.js) with the hashed JS/CSS
 // bundle so the very first visit caches everything needed to reopen offline.
@@ -17,7 +17,11 @@ const APP_SHELL = [
   '/reels/r1.jpg',
   '/reels/r2.jpg',
   '/reels/r3.jpg',
-  '/reels/r4.jpg'
+  '/reels/r4.jpg',
+  '/reels/r1.webm',
+  '/reels/r2.webm',
+  '/reels/r3.webm',
+  '/reels/r4.webm'
 ]
 
 self.addEventListener('install', (event) => {
