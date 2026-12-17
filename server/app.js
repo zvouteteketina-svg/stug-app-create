@@ -113,6 +113,8 @@ const knownPeople = (store) => {
   }
   store.chats.forEach((chat) => add(chat.contact))
   store.users.forEach((user) => add(publicUser(user)))
+  store.posts.forEach((post) => add(post.author))
+  store.reels.forEach((reel) => add(reel.author))
   return people
 }
 

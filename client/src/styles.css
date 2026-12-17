@@ -489,3 +489,76 @@ textarea:focus {
 .tab.is-active {
   color: var(--accent);
 }
+
+/* --- sign in screen --- */
+.auth-card {
+  padding: 20px;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.auth-form label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.auth-mark {
+  background: var(--accent);
+  color: #06231c;
+  font-weight: 800;
+}
+
+/* --- video posting --- */
+.post__video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  margin-top: 10px;
+  border-radius: 12px;
+  background: #000;
+}
+.composer__video {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.file-pick {
+  display: inline-flex;
+  cursor: pointer;
+}
+.file-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- add people to chats --- */
+.add-person {
+  gap: 8px;
+  padding: 14px;
+}
+.add-person__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.add-person__row > div {
+  min-width: 0;
+}
+.suggestion-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stack--tight {
+  gap: 6px;
+}
+@media (max-width: 480px) {
+  .add-person__row {
+    grid-template-columns: 1fr;
+  }
+}

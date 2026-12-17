@@ -113,6 +113,155 @@ test('empty input and unknown targets are rejected', async () => {
   assert.equal(badChat.status, 404)
 })
 
+test('accounts: signup, duplicate rejection, login, me and profile edit', async () => {
+  const signup = await api('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Test User', handle: '@Test_User', password: 'secret1' })
+  })
+  assert.equal(signup.status, 201)
+  assert.ok(signup.body.token, 'signup returns a session token')
+  assert.equal(signup.body.user.handle, 'test_user')
+  assert.equal(signup.body.user.passwordHash, undefined, 'password hash never leaves the server')
+
+  const dup = await api('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Someone Else', handle: 'test_user', password: 'secret2' })
+  })
+  assert.equal(dup.status, 409)
+
+  const weak = await api('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Weak Pass', handle: 'weakpass', password: '123' })
+  })
+  assert.equal(weak.status, 400)
+
+  const bad = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ handle: 'test_user', password: 'wrong-password' })
+  })
+  assert.equal(bad.status, 401)
+
+  const login = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ handle: 'TEST_USER', password: 'secret1' })
+  })
+  assert.equal(login.status, 200)
+  const token = login.body.token
+
+  const me = await api('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+  assert.equal(me.status, 200)
+  assert.equal(me.body.user.name, 'Test User')
+
+  const noAuth = await api('/api/auth/me')
+  assert.equal(noAuth.status, 401)
+
+  const patched = await api('/api/auth/me', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: 'Test User 2', bio: 'Offline builder' })
+  })
+  assert.equal(patched.status, 200)
+  assert.equal(patched.body.user.name, 'Test User 2')
+  assert.equal(patched.body.user.bio, 'Offline builder')
+
+  const post = await api('/api/posts', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ text: 'Signed in post' })
+  })
+  assert.equal(post.status, 201)
+  assert.equal(post.body.post.author.handle, 'test_user', 'signed-in posts are authored by the account')
+
+  const logout = await api('/api/auth/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: '{}'
+  })
+  assert.equal(logout.status, 200)
+  const afterLogout = await api('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+  assert.equal(afterLogout.status, 401)
+})
+
+test('video upload, video posts and serving', async () => {
+  const bytes = Buffer.from('fake-mp4-video-bytes')
+  const up = await fetch(base + '/api/videos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'video/mp4' },
+    body: bytes
+  })
+  assert.equal(up.status, 201)
+  const uploaded = await up.json()
+  assert.match(uploaded.video, /^\/uploads\/video_.*\.mp4$/)
+  assert.equal(uploaded.size, bytes.length)
+
+  const served = await fetch(base + uploaded.video)
+  assert.equal(served.status, 200)
+  assert.equal(Buffer.from(await served.arrayBuffer()).toString(), bytes.toString())
+
+  const posted = await api('/api/posts', {
+    method: 'POST',
+    body: JSON.stringify({ text: 'With video', video: uploaded.video, author })
+  })
+  assert.equal(posted.status, 201)
+  assert.equal(posted.body.post.video, uploaded.video)
+
+  const linkPost = await api('/api/posts', {
+    method: 'POST',
+    body: JSON.stringify({ video: 'https://example.com/clip.mp4', author })
+  })
+  assert.equal(linkPost.status, 201)
+  assert.equal(linkPost.body.post.video, 'https://example.com/clip.mp4')
+
+  const bad = await api('/api/posts', {
+    method: 'POST',
+    body: JSON.stringify({ video: 'javascript:alert(1)', author })
+  })
+  assert.equal(bad.status, 400)
+
+  const notVideo = await fetch(base + '/api/videos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: 'hello'
+  })
+  assert.equal(notVideo.status, 400)
+})
+
+test('adding people to chats and messaging them', async () => {
+  const added = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Rudo Chikafu', handle: '@Rudo' })
+  })
+  assert.equal(added.status, 201)
+  assert.equal(added.body.chat.contact.name, 'Rudo Chikafu')
+  assert.equal(added.body.chat.contact.handle, 'rudo')
+
+  const dup = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({ handle: 'rudo' })
+  })
+  assert.equal(dup.status, 200)
+  assert.equal(dup.body.existing, true)
+  assert.equal(dup.body.chat.id, added.body.chat.id)
+
+  const nameOnly = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Zanele Moyo' })
+  })
+  assert.equal(nameOnly.status, 201)
+  assert.equal(nameOnly.body.chat.contact.handle, 'zanelemoyo')
+
+  const msg = await api(`/api/chats/${added.body.chat.id}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ text: 'Hi Rudo' })
+  })
+  assert.equal(msg.status, 201)
+  assert.ok(msg.body.chat.messages.some((m) => m.text === 'Hi Rudo' && m.sender === 'me'))
+  assert.ok(msg.body.chat.messages.some((m) => m.sender === 'them'), 'contact replies locally')
+
+  const empty = await api('/api/chats', { method: 'POST', body: JSON.stringify({}) })
+  assert.equal(empty.status, 400)
+})
+
 test('health endpoint and SPA fallback answer', async () => {
   const health = await api('/api/health')
   assert.equal(health.status, 200)

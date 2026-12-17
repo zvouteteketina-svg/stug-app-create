@@ -89,8 +89,9 @@ export default function Chats({ state }) {
   }
 
   const chatHandles = new Set(state.chats.map((c) => (c.contact?.handle || '').toLowerCase()))
+  const myHandle = (state.profile.handle || '').toLowerCase()
   const suggestions = (state.people || []).filter(
-    (person) => !chatHandles.has((person.handle || '').toLowerCase())
+    (person) => !chatHandles.has((person.handle || '').toLowerCase()) && (person.handle || '').toLowerCase() !== myHandle
   )
 
   return (
