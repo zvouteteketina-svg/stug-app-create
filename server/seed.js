@@ -8,11 +8,47 @@ const people = {
   tafara: { id: 'u_tafara', name: 'Tafara Sibanda', handle: 'tafara', color: '#fdcb6e' }
 }
 
+const SEED_VIDEOS = {
+  reel_seed_1: '/reels/r1.webm',
+  reel_seed_2: '/reels/r2.webm',
+  reel_seed_3: '/reels/r3.webm',
+  reel_seed_4: '/reels/r4.webm'
+}
+
+const phoneBook = [
+  { ...people.tendai, phone: '+263771234501' },
+  { ...people.chipo, phone: '+263771234502' },
+  { ...people.farai, phone: '+263771234503' },
+  { ...people.nyasha, phone: '+263771234504' },
+  { ...people.tafara, phone: '+263771234505' }
+]
+
 const hoursAgo = (h) => Date.now() - h * 3600 * 1000
 
 export function ensureSeed() {
   const store = loadStore()
-  if (store.posts.length || store.reels.length || store.chats.length) return
+  let changed = false
+
+  // Directory entries only exist so seeded people can be found by phone number.
+  // Real accounts added later are matched from store.users first.
+  if (!Array.isArray(store.phoneBook) || store.phoneBook.length === 0) {
+    store.phoneBook = phoneBook.map((entry) => ({ ...entry }))
+    changed = true
+  }
+
+  if (store.posts.length || store.reels.length || store.chats.length) {
+    // Existing stores created before vertical videos were added still need the
+    // seeded reel videos attached.
+    for (const reel of store.reels) {
+      const video = SEED_VIDEOS[reel.id]
+      if (video && !reel.video) {
+        reel.video = video
+        changed = true
+      }
+    }
+    if (changed) saveStore()
+    return
+  }
 
   store.posts = [
     {
@@ -72,10 +108,10 @@ export function ensureSeed() {
   ]
 
   store.reels = [
-    { id: 'reel_seed_1', author: people.chipo, caption: 'Sunset drive over Harare 🌇', image: '/reels/r1.jpg', likes: ['u_tendai', 'u_nyasha'], ts: hoursAgo(3) },
-    { id: 'reel_seed_2', author: people.tendai, caption: 'Airplane mode on, STUG still opens ✈️', image: '/reels/r2.jpg', likes: ['u_chipo', 'u_farai', 'u_tafara'], ts: hoursAgo(8) },
-    { id: 'reel_seed_3', author: people.farai, caption: 'Sunday sadza and relish 🍲', image: '/reels/r3.jpg', likes: ['u_chipo'], ts: hoursAgo(20) },
-    { id: 'reel_seed_4', author: people.nyasha, caption: 'Dance practice for the weekend show 💃', image: '/reels/r4.jpg', likes: ['u_tendai', 'u_tafara'], ts: hoursAgo(26) }
+    { id: 'reel_seed_1', author: people.chipo, caption: 'Sunset drive over Harare 🌇', image: '/reels/r1.jpg', video: '/reels/r1.webm', likes: ['u_tendai', 'u_nyasha'], ts: hoursAgo(3) },
+    { id: 'reel_seed_2', author: people.tendai, caption: 'Airplane mode on, STUG still opens ✈️', image: '/reels/r2.jpg', video: '/reels/r2.webm', likes: ['u_chipo', 'u_farai', 'u_tafara'], ts: hoursAgo(8) },
+    { id: 'reel_seed_3', author: people.farai, caption: 'Sunday sadza and relish 🍲', image: '/reels/r3.jpg', video: '/reels/r3.webm', likes: ['u_chipo'], ts: hoursAgo(20) },
+    { id: 'reel_seed_4', author: people.nyasha, caption: 'Dance practice for the weekend show 💃', image: '/reels/r4.jpg', video: '/reels/r4.webm', likes: ['u_tendai', 'u_tafara'], ts: hoursAgo(26) }
   ]
 
   store.chats = [
