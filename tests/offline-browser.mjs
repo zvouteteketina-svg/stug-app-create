@@ -193,6 +193,10 @@ try {
     await page.locator('#auth-handle').fill('anotidaishe')
     await page.locator('#auth-password').fill('stugpass')
     await page.getByRole('button', { name: 'Sign in' }).click()
+    // The open Profile tab stays selected after signing back in.
+    await page.getByRole('button', { name: 'Sign out' }).waitFor({ timeout: 15000 })
+    await page.getByText('@anotidaishe').first().waitFor()
+    await page.getByRole('button', { name: 'Feed' }).click()
     await page.locator('#post-text').waitFor({ timeout: 15000 })
   })
 
