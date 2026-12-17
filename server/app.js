@@ -347,12 +347,20 @@ export function createApp() {
     if (store.users.some((u) => u.handle === handle)) {
       return res.status(409).json({ error: 'That username is already taken' })
     }
+    const rawPhone = clean(req.body?.phone, 40)
+    const phone = normalizePhone(rawPhone)
+    if (phone === null) return res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits)' })
+    if (phone && store.users.some((u) => u.phone && phonesMatch(u.phone, phone))) {
+      return res.status(409).json({ error: 'That phone number is already registered' })
+    }
     const salt = crypto.randomBytes(16).toString('hex')
     const user = {
       id: nextId('user'),
       name,
       handle,
       bio: '',
+      phone: phone || '',
+      phoneDiscoverable: true,
       color: COLORS[store.users.length % COLORS.length],
       salt,
       passwordHash: hashPassword(password, salt),
@@ -361,7 +369,7 @@ export function createApp() {
     store.users.push(user)
     const session = createSession(store, user)
     saveStore()
-    res.status(201).json({ token: session.token, user: publicUser(user) })
+    res.status(201).json({ token: session.token, user: selfUser(user) })
   })
 
   app.post('/api/auth/login', (req, res) => {
@@ -374,14 +382,14 @@ export function createApp() {
     }
     const session = createSession(store, user)
     saveStore()
-    res.json({ token: session.token, user: publicUser(user) })
+    res.json({ token: session.token, user: selfUser(user) })
   })
 
   app.get('/api/auth/me', (req, res) => {
     const store = loadStore()
     const user = currentUser(req, store)
     if (!user) return res.status(401).json({ error: 'Sign in required' })
-    res.json({ user: publicUser(user) })
+    res.json({ user: selfUser(user) })
   })
 
   app.patch('/api/auth/me', (req, res) => {
@@ -389,10 +397,18 @@ export function createApp() {
     const user = currentUser(req, store)
     if (!user) return res.status(401).json({ error: 'Sign in required' })
     const patch = req.body && typeof req.body === 'object' ? req.body : {}
+    const next = {
+      name: user.name,
+      handle: user.handle,
+      bio: user.bio || '',
+      color: user.color || '#7c5cff',
+      phone: user.phone || '',
+      phoneDiscoverable: user.phoneDiscoverable !== false
+    }
     if (typeof patch.name === 'string') {
       const name = clean(patch.name, 40)
       if (!name) return res.status(400).json({ error: 'Name cannot be empty' })
-      user.name = name
+      next.name = name
     }
     if (typeof patch.handle === 'string') {
       const handle = normalizeHandle(patch.handle)
@@ -402,12 +418,23 @@ export function createApp() {
       if (store.users.some((u) => u.handle === handle && u.id !== user.id)) {
         return res.status(409).json({ error: 'That username is already taken' })
       }
-      user.handle = handle
+      next.handle = handle
     }
-    if (typeof patch.bio === 'string') user.bio = clean(patch.bio, 160)
-    if (typeof patch.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(patch.color)) user.color = patch.color
+    if (typeof patch.bio === 'string') next.bio = clean(patch.bio, 160)
+    if (typeof patch.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(patch.color)) next.color = patch.color
+    if (typeof patch.phone === 'string') {
+      const rawPhone = clean(patch.phone, 40)
+      const phone = normalizePhone(rawPhone)
+      if (phone === null) return res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits)' })
+      if (phone && store.users.some((u) => u.id !== user.id && u.phone && phonesMatch(u.phone, phone))) {
+        return res.status(409).json({ error: 'That phone number is already registered' })
+      }
+      next.phone = phone || ''
+    }
+    if (typeof patch.phoneDiscoverable === 'boolean') next.phoneDiscoverable = patch.phoneDiscoverable
+    Object.assign(user, next)
     saveStore()
-    res.json({ user: publicUser(user) })
+    res.json({ user: selfUser(user) })
   })
 
   app.post('/api/auth/logout', (req, res) => {
@@ -548,12 +575,38 @@ export function createApp() {
       return res.status(400).json({ error: 'Username can only use letters, numbers, dots or underscores' })
     }
     const store = loadStore()
-    const existing = store.chats.find((c) => normalizeHandle(c.contact?.handle) === handle)
+    const requestedPhone = normalizePhone(body.phone)
+    if (requestedPhone === null) return res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits)' })
+    const phoneMatch = requestedPhone
+      ? peopleByPhone(store, requestedPhone).find((p) => p.source === 'registered') ||
+        peopleByPhone(store, requestedPhone)[0]
+      : null
+    if (requestedPhone && !name && !handle && !phoneMatch) {
+      return res.status(404).json({
+        error: 'No STUG account found for that number yet. Send them an invite instead.',
+        notFound: true
+      })
+    }
+    if (phoneMatch && !handle && !name) {
+      handle = normalizeHandle(phoneMatch.handle)
+      if (!handle) handle = `friend${store.seq}`
+    }
+    if (!handle && !name && phoneMatch) handle = normalizeHandle(phoneMatch.handle)
+    if (!handle && !name && !phoneMatch) return res.status(400).json({ error: 'Enter a name or username to add' })
+    const existing = store.chats.find(
+      (c) =>
+        (handle && normalizeHandle(c.contact?.handle) === handle) ||
+        (requestedPhone && c.contact?.phone && phonesMatch(c.contact.phone, requestedPhone)) ||
+        (phoneMatch && c.contact?.handle && phoneMatch.handle && c.contact.handle === phoneMatch.handle)
+    )
     if (existing) return res.status(200).json({ chat: existing, existing: true })
 
     const registered = store.users.find((u) => u.handle === handle)
     let contact
-    if (registered) {
+    if (phoneMatch) {
+      contact = { ...phoneMatch }
+      delete contact.source
+    } else if (registered) {
       contact = publicUser(registered)
     } else {
       const known = knownPeople(store).find((p) => p.handle === handle)
@@ -566,7 +619,7 @@ export function createApp() {
             color: COLORS[(store.chats.length + 2) % COLORS.length]
           }
     }
-    if (name && contact.handle && contact.name !== name && !registered) {
+    if (name && contact.handle && contact.name !== name && !registered && !phoneMatch) {
       // Let the person adding choose their own nickname for a new contact.
       contact = { ...contact, name }
     }
