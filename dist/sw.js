@@ -5,7 +5,7 @@ const CACHE = 'stug-cache-v1'
 
 // Filled in at build time (scripts/precache-assets.js) with the hashed JS/CSS
 // bundle so the very first visit caches everything needed to reopen offline.
-const BUILD_ASSETS = ["/assets/index-Cmt1z-Ov.js","/assets/index-Dq5LrjMO.css"]
+const BUILD_ASSETS = ["/assets/index-By-QEpZe.js","/assets/index-Dq5LrjMO.css"]
 
 const APP_SHELL = [
   '/',
