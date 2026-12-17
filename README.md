@@ -50,6 +50,8 @@ npm run dev      # Vite dev server on :5173, proxies /api to :3000
 npm run build    # builds client/ into dist/
 npm start        # Express server on 0.0.0.0:$PORT (default 3000) + dist/
 npm test         # node --test tests/
+node tests/offline-browser.mjs   # airplane-mode browser check (needs the
+                                 # harness Playwright runtime + a fresh build)
 ```
 
 ## API
