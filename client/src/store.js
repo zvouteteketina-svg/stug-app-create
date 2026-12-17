@@ -105,11 +105,17 @@ export async function sync() {
       posts: mergePosts(data.posts || []),
       reels: data.reels || [],
       chats: mergeChats(data.chats || []),
+      online: true,
       lastSync: Date.now(),
       error: null
     })
   } catch (error) {
-    set({ error: navigator.onLine ? error.message : null }, false)
+    if (error.offline || !navigator.onLine) {
+      // No real connection: keep the saved content and show the offline banner.
+      set({ online: false, error: null }, false)
+    } else {
+      set({ error: error.message }, false)
+    }
   } finally {
     syncing = false
     set({ syncing: false }, false)

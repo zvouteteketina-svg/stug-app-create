@@ -19,6 +19,8 @@ async function request(path, options = {}) {
     if (!res.ok) {
       const error = new Error(data?.error || `Request failed (${res.status})`)
       error.status = res.status
+      // The service worker answers 503 { offline: true } when the phone has no network.
+      if (data && data.offline) error.offline = true
       throw error
     }
     return data
