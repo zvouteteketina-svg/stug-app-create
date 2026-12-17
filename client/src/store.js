@@ -88,6 +88,16 @@ export async function hydrate() {
     sync()
   })
   window.addEventListener('offline', () => set({ online: false }, false))
+  // Phones sometimes miss the 'online' event (or data returns while the app
+  // sits in the background), so retry on focus, tab visibility and a light timer.
+  const retryIfReconnected = () => {
+    if (!state.online && navigator.onLine) sync()
+  }
+  window.addEventListener('focus', retryIfReconnected)
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) retryIfReconnected()
+  })
+  setInterval(retryIfReconnected, 4000)
   set({ online: navigator.onLine }, false)
   if (navigator.onLine) sync()
 }
@@ -110,8 +120,9 @@ export async function sync() {
       error: null
     })
   } catch (error) {
-    if (error.offline || !navigator.onLine) {
-      // No real connection: keep the saved content and show the offline banner.
+    if (error.offline || !error.status || !navigator.onLine) {
+      // No real connection (transport error or the service worker's offline
+      // answer): keep the saved content and show the offline banner.
       set({ online: false, error: null }, false)
     } else {
       set({ error: error.message }, false)
