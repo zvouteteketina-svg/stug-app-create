@@ -81,10 +81,14 @@ try {
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20000 })
   })
 
-  await step('online: profile exposes install and share', async () => {
-    await page.getByRole('button', { name: 'Profile' }).click()
+  await step('online: settings exposes install, share, phone and theme controls', async () => {
+    await page.getByRole('button', { name: 'Settings' }).click()
     await page.getByRole('button', { name: 'Install STUG' }).waitFor()
     await page.getByRole('button', { name: 'Share STUG with a friend' }).waitFor()
+    await page.locator('#settings-phone').waitFor()
+    await page.locator('#theme-light').click()
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+    await page.locator('#theme-dark').click()
   })
 
   await step('offline: reload keeps the signed-in app with banner and saved content', async () => {
