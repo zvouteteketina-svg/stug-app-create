@@ -4,6 +4,7 @@ import Feed from './Feed.jsx'
 import Reels from './Reels.jsx'
 import Chats from './Chats.jsx'
 import Profile from './Profile.jsx'
+import Auth from './Auth.jsx'
 
 const TABS = [
   { id: 'feed', label: 'Feed' },
@@ -16,6 +17,7 @@ export default function App() {
   const state = useSyncExternalStore(subscribe, getState, getState)
   const [tab, setTab] = useState('feed')
   const [installPrompt, setInstallPrompt] = useState(null)
+  const signedIn = Boolean(state.auth && state.auth.token)
 
   useEffect(() => {
     hydrate()
@@ -53,23 +55,25 @@ export default function App() {
         </div>
       ) : null}
 
-      {state.online && state.syncing ? (
+      {state.online && state.syncing && signedIn ? (
         <div className="banner banner--sync" role="status" aria-live="polite">
           Syncing with STUG…
         </div>
       ) : null}
 
-      {state.online && state.outbox.length > 0 && !state.syncing ? (
+      {state.online && state.outbox.length > 0 && !state.syncing && signedIn ? (
         <div className="banner banner--sync" role="status">
           {state.outbox.length} change{state.outbox.length > 1 ? 's' : ''} waiting to upload
         </div>
       ) : null}
 
-      {state.error ? <div className="banner banner--error">Sync problem: {state.error}</div> : null}
+      {state.error && signedIn ? <div className="banner banner--error">Sync problem: {state.error}</div> : null}
 
       <main className="content">
         {!state.hydrated ? (
           <p className="card empty">Opening STUG…</p>
+        ) : !signedIn ? (
+          <Auth state={state} />
         ) : tab === 'feed' ? (
           <Feed state={state} />
         ) : tab === 'reels' ? (
@@ -81,19 +85,21 @@ export default function App() {
         )}
       </main>
 
-      <nav className="tabbar" aria-label="Sections">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`tab ${tab === item.id ? 'is-active' : ''}`}
-            aria-current={tab === item.id ? 'page' : undefined}
-            onClick={() => setTab(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
+      {signedIn ? (
+        <nav className="tabbar" aria-label="Sections">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`tab ${tab === item.id ? 'is-active' : ''}`}
+              aria-current={tab === item.id ? 'page' : undefined}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
     </div>
   )
 }
