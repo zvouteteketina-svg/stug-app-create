@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { loadStore, saveStore, nextId, UPLOADS_DIR } from './store.js'
 import { ensureSeed } from './seed.js'
+import { builtinReply, botSystemPrompt } from './bot.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.join(__dirname, '..', 'dist')
@@ -55,12 +56,49 @@ const cleanVideo = (value) => {
   return ''
 }
 
+const phoneDigits = (value) => String(value || '').replace(/\D/g, '')
+
+// Returns '' for an empty value, null for an invalid phone number, otherwise a
+// normalized phone string (keeps a leading + when supplied).
+const normalizePhone = (value) => {
+  const raw = clean(value, 40)
+  if (!raw) return ''
+  const digits = raw.replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 15) return null
+  return raw.startsWith('+') ? `+${digits}` : digits
+}
+
+const phonesMatch = (a, b) => {
+  const da = phoneDigits(a)
+  const db = phoneDigits(b)
+  if (!da || !db) return false
+  return da === db || (da.length >= 9 && db.length >= 9 && da.slice(-9) === db.slice(-9))
+}
+
+const cleanHistory = (history) =>
+  Array.isArray(history)
+    ? history
+        .slice(-10)
+        .map((entry) => ({
+          role: entry?.role === 'assistant' ? 'assistant' : 'user',
+          content: clean(entry?.content, 800)
+        }))
+        .filter((entry) => entry.content)
+    : []
+
 const publicUser = (user) => ({
   id: user.id,
   name: user.name,
   handle: user.handle,
   bio: user.bio || '',
   color: user.color || '#7c5cff'
+})
+
+// Own-account view: adds phone fields that are never exposed on public profiles.
+const selfUser = (user) => ({
+  ...publicUser(user),
+  phone: user.phone || '',
+  phoneDiscoverable: user.phoneDiscoverable !== false
 })
 
 const hashPassword = (password, salt) => crypto.scryptSync(password, salt, 32).toString('hex')
