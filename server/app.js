@@ -61,13 +61,28 @@ export function createApp() {
     const image = cleanImage(req.body?.image)
     if (!text && !image) return res.status(400).json({ error: 'Post needs text or an image' })
     const store = loadStore()
+    // Posts composed offline arrive with the likes/comments made on the device.
+    const likes = Array.isArray(req.body?.likes)
+      ? req.body.likes.map((u) => clean(u, 40)).filter(Boolean).slice(0, 100)
+      : []
+    const comments = Array.isArray(req.body?.comments)
+      ? req.body.comments
+          .slice(0, 50)
+          .map((c) => ({
+            id: nextId('comment'),
+            author: cleanAuthor(c?.author),
+            text: clean(c?.text, 300),
+            ts: Number(c?.ts) || Date.now()
+          }))
+          .filter((c) => c.text)
+      : []
     const post = {
       id: nextId('post'),
       author: cleanAuthor(req.body?.author),
       text,
       image,
-      likes: [],
-      comments: [],
+      likes,
+      comments,
       ts: Date.now()
     }
     store.posts.unshift(post)
@@ -152,16 +167,17 @@ export function createApp() {
     )
   }
 
-  app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api/')) return next()
+  app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown endpoint' }))
+
+  // Single-page-app fallback (middleware form works on Express 4 and 5).
+  app.use((req, res, next) => {
+    if (req.method !== 'GET') return next()
     const indexFile = path.join(DIST_DIR, 'index.html')
     if (!fs.existsSync(indexFile)) {
       return res.status(503).type('text/plain').send('Client build missing. Run "npm run build" first.')
     }
     res.sendFile(indexFile)
   })
-
-  app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown endpoint' }))
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
