@@ -183,6 +183,154 @@ export function createApp() {
     res.json({ people: knownPeople(store) })
   })
 
+  // --- phone number discovery & invites -------------------------------------
+
+  const peopleByPhone = (store, rawNumber) => {
+    const out = []
+    store.users.forEach((user) => {
+      if (!user.phone || user.phoneDiscoverable === false) return
+      if (!phonesMatch(user.phone, rawNumber)) return
+      out.push({ ...publicUser(user), phone: user.phone, source: 'registered' })
+    })
+    ;(store.phoneBook || []).forEach((entry) => {
+      if (!entry?.phone || !phonesMatch(entry.phone, rawNumber)) return
+      if (out.some((p) => p.handle && p.handle === entry.handle)) return
+      out.push({
+        id: entry.id,
+        name: entry.name,
+        handle: entry.handle,
+        color: entry.color || '#7c5cff',
+        phone: entry.phone,
+        source: 'phone_book'
+      })
+    })
+    return out
+  }
+
+  app.get('/api/phone/lookup', (req, res) => {
+    const raw = clean(req.query.number, 40)
+    const phone = normalizePhone(raw)
+    if (phone === null) return res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits)' })
+    if (!phone) return res.status(400).json({ error: 'Phone number required' })
+    const store = loadStore()
+    res.json({ number: phone, people: peopleByPhone(store, phone) })
+  })
+
+  const sendInviteSms = async (to, text) => {
+    const sid = process.env.TWILIO_ACCOUNT_SID
+    const token = process.env.TWILIO_AUTH_TOKEN
+    const from = process.env.TWILIO_FROM_NUMBER
+    if (!sid || !token || !from) return { configured: false, sent: false }
+    try {
+      const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: new URLSearchParams({ From: from, To: to, Body: text }).toString(),
+        signal: AbortSignal.timeout(15000)
+      })
+      if (!response.ok) {
+        return { configured: true, sent: false, providerStatus: response.status }
+      }
+      return { configured: true, sent: true }
+    } catch {
+      return { configured: true, sent: false }
+    }
+  }
+
+  app.post('/api/invites', async (req, res) => {
+    const store = loadStore()
+    const user = currentUser(req, store)
+    if (!user) return res.status(401).json({ error: 'Sign in required' })
+    const phone = normalizePhone(req.body?.phone)
+    if (phone === null || !phone) {
+      return res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits)' })
+    }
+    const publisher = store.users.find((u) => u.id === user.id)
+    const name = clean(req.body?.name, 40) || publisher?.name || 'Your friend'
+    const matches = peopleByPhone(store, phone)
+    const already = matches.find((p) => p.source === 'registered')
+    const origin = clean(req.headers.origin, 200) || clean(process.env.PUBLIC_APP_URL, 200) || 'the STUG link'
+    const inviteLink = `${origin}/`
+    if (already) {
+      return res.json({
+        found: true,
+        sent: false,
+        alreadyOnStug: true,
+        person: already,
+        inviteLink,
+        message: `${already.name} is already on STUG. Found by phone number.`
+      })
+    }
+    const text = `${name} invited you to STUG — the app that opens with no data. Open/download it once, then read posts, reels and chats offline: ${inviteLink}`
+    const sms = await sendInviteSms(phone, text)
+    res.json({
+      found: false,
+      alreadyOnStug: false,
+      sent: sms.sent,
+      configured: sms.configured,
+      inviteLink,
+      message: sms.sent
+        ? `SMS invite sent to ${phone}`
+        : sms.configured
+          ? `Could not send the SMS right now. Copy the invite link and share it with ${phone} on WhatsApp, ShareIt or Xender.`
+          : 'SMS sending is not set up yet. Copy the invite link and share it with them on WhatsApp, ShareIt or Xender.'
+    })
+  })
+
+  // --- AI bot --------------------------------------------------------------
+
+  app.post('/api/bot', async (req, res) => {
+    const message = clean(req.body?.message, 800)
+    if (!message) return res.status(400).json({ error: 'Write a message for the STUG bot' })
+    const store = loadStore()
+    const user = currentUser(req, store)
+    const history = cleanHistory(req.body?.history)
+    const key = process.env.OPENAI_API_KEY
+    if (key) {
+      const model = process.env.OPENAI_MODEL || 'gpt-4o-mini'
+      try {
+        const response = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: botSystemPrompt(user) },
+              ...history.map((entry) => ({ role: entry.role, content: entry.content })),
+              { role: 'user', content: message }
+            ],
+            max_tokens: 500
+          }),
+          signal: AbortSignal.timeout(20000)
+        })
+        const data = await response.json().catch(() => null)
+        const reply = clean(data?.choices?.[0]?.message?.content, 4000)
+        if (response.ok && reply) {
+          return res.json({ reply, source: 'openai', provider: 'OpenAI', model })
+        }
+        return res.json({
+          reply: builtinReply(message, user),
+          source: 'builtin',
+          provider: 'STUG built-in',
+          fallback: true,
+          fallbackReason: 'Live AI provider did not answer, so the built-in STUG bot replied.'
+        })
+      } catch {
+        return res.json({
+          reply: builtinReply(message, user),
+          source: 'builtin',
+          provider: 'STUG built-in',
+          fallback: true,
+          fallbackReason: 'Live AI provider unreachable, so the built-in STUG bot replied.'
+        })
+      }
+    }
+    res.json({ reply: builtinReply(message, user), source: 'builtin', provider: 'STUG built-in' })
+  })
+
   // --- accounts -------------------------------------------------------------
 
   app.post('/api/auth/signup', (req, res) => {
